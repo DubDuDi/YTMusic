@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>dubdudi.YTMusic</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>ytmusic</string>
+			</array>
+		</dict>
+	</array>
+	<key>INAlternativeAppNames</key>
+	<array>
+		<dict>
+			<key>INAlternativeAppName</key>
+			<string>YouTube Music</string>
+			<key>INAlternativeAppNamePronunciationHint</key>
+			<string>You Tube Mjuusik</string>
+		</dict>
+		<dict>
+			<key>INAlternativeAppName</key>
+			<string>YouTube Musik</string>
+			<key>INAlternativeAppNamePronunciationHint</key>
+			<string>You Tube Muusik</string>
+		</dict>
+	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>YouTube Music listens only while you search by voice.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>YouTube Music turns what you say into a search. On iPhones that support it, this happens on the device.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>YouTube Music saves lyric cards you choose to save to your photos.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>YouTube Music uses a photo you pick as your profile picture. It stays on this iPhone.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
+</dict>
+</plist>
