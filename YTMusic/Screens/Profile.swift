@@ -1,0 +1,187 @@
+import YTMusicCore
+import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
+
+/// The profiles' photos, read once and kept in memory, keyed by profile and photo version so a
+/// new photo is never shown as the old one.
+@MainActor
+@Observable
+final class ProfilePhotos {
+    private let roster: ProfileRoster
+    @ObservationIgnored private var cache: [UUID: (version: Int, image: PlatformImage?)] = [:]
+
+    init(roster: ProfileRoster) {
+        self.roster = roster
+    }
+
+    func photo(for profile: YTMusicProfile) -> PlatformImage? {
+        if let hit = cache[profile.id], hit.version == profile.photoVersion { return hit.image }
+        let image = (try? Data(contentsOf: roster.photoFile(for: profile.id))).flatMap(PlatformImage.init(data:))
+        cache[profile.id] = (profile.photoVersion, image)
+        return image
+    }
+
+    /// Store a photo for the profile, shrunk to a square 512 pixels wide; nil removes it and
+    /// the profile goes back to its drawn avatar (or its account's picture).
+    func setPhoto(_ data: Data?, for id: UUID) {
+        guard let profile = roster.profile(id) else { return }
+        let file = roster.photoFile(for: id)
+        guard let data, let squared = PlatformImages.squareJPEG(data, maxSide: 512) else {
+            try? FileManager.default.removeItem(at: file)
+            roster.update(id) {
+                $0.picture = profile.accountPhoto != nil ? .account : .drawn
+                $0.photoVersion += 1
+            }
+            return
+        }
+        try? squared.write(to: file, options: .atomic)
+        roster.update(id) {
+            $0.picture = .photo
+            $0.photoVersion += 1
+        }
+    }
+}
+
+/// A profile's picture: its photo, its account's picture, or its drawn avatar, which also
+/// stands in while an account picture loads. An account that needs signing in again is ringed
+/// in red here, so it shows from the toolbar too.
+struct ProfileAvatar: View {
+    let profile: YTMusicProfile
+    var size: CGFloat
+    var showsAlert = true
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        picture
+            .frame(width: size, height: size)
+            .overlay {
+                if showsAlert, profile.isExpired {
+                    Circle().strokeBorder(.red, lineWidth: max(1.5, size * 0.06))
+                        .padding(-max(1.5, size * 0.06))
+                }
+            }
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var picture: some View {
+        switch profile.picture {
+        case .photo:
+            if let image = app.profilePhotos.photo(for: profile) {
+                Circle().fill(.quaternary)
+                    .overlay { Image(platformImage: image).resizable().scaledToFill() }
+                    .clipShape(.circle)
+            } else {
+                YTMusicAvatarView(avatar: profile.avatar, size: size)
+            }
+        case .account:
+            if let url = profile.accountPhoto {
+                YTMusicAvatarView(avatar: profile.avatar, size: size)
+                    .overlay { AccountPhoto(url: url, size: size) }
+            } else {
+                YTMusicAvatarView(avatar: profile.avatar, size: size)
+            }
+        case .drawn:
+            YTMusicAvatarView(avatar: profile.avatar, size: size)
+        }
+    }
+}
+
+/// An account's picture from Google, faded in over the drawn avatar once it has loaded.
+private struct AccountPhoto: View {
+    let url: URL
+    let size: CGFloat
+    @Environment(\.displayScale) private var scale
+    @State private var image: PlatformImage?
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(platformImage: image).resizable().scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(.circle)
+                    .transition(.opacity)
+            }
+        }
+        .task(id: url) {
+            let pixels = Int((size * scale).rounded(.up))
+            let source = Artwork(url: url).url(pixels: max(pixels, 96))
+            if let hit = ImagePipeline.shared.cached(source, pixels: pixels) {
+                image = hit
+                return
+            }
+            let loaded = await ImagePipeline.shared.image(source, pixels: pixels)
+            withAnimation(.easeOut(duration: 0.2)) { image = loaded }
+        }
+    }
+}
+
+/// The active profile's picture.
+struct AvatarView: View {
+    @Environment(AppModel.self) private var app
+    var size: CGFloat
+
+    var body: some View {
+        ProfileAvatar(profile: app.roster.active, size: size)
+    }
+}
+
+/// The active profile's picture in a toolbar: a tap opens the profile, a long press lists the
+/// other profiles to switch to, as Safari's tab groups and Mail's accounts work.
+struct ProfileToolbarButton: View {
+    @Environment(AppModel.self) private var app
+    let open: () -> Void
+    @State private var switches = 0
+
+    var body: some View {
+        Menu {
+            if let back = app.quickSwitchTarget {
+                Button("Switch to \(back.displayName)", systemImage: "arrow.left.arrow.right") {
+                    switches += 1
+                    app.switchProfile(to: back.id)
+                }
+            }
+            Section("Switch Profile") {
+                ForEach(app.roster.profiles) { profile in
+                    Button {
+                        guard profile.id != app.roster.activeID else { return }
+                        switches += 1
+                        app.switchProfile(to: profile.id)
+                    } label: {
+                        Label {
+                            Text(profile.displayName)
+                            Text(profile.subtitle)
+                        } icon: {
+                            Image(systemName: profile.id == app.roster.activeID ? "checkmark.circle.fill" : profile.symbol)
+                        }
+                    }
+                }
+            }
+            Button("Add Profile…", systemImage: "person.badge.plus") { app.isAddingProfile = true }
+        } label: {
+            AvatarView(size: 32)
+        } primaryAction: {
+            open()
+        }
+        .sensoryFeedback(.selection, trigger: switches)
+        .accessibilityLabel("Profile and Settings, \(app.roster.active.displayName)")
+        .accessibilityHint("Touch and hold to switch profile")
+    }
+}
+
+extension YTMusicProfile {
+    /// What the profile is, in a line under its name.
+    var subtitle: String {
+        if isExpired { return "Sign in again" }
+        switch kind {
+        case .youtube: return handle ?? "YouTube Music"
+        case .device: return Platform.isMac ? "On this Mac" : "On this iPhone"
+        }
+    }
+
+    var symbol: String { kind == .youtube ? "person.crop.circle.badge.checkmark" : "person.crop.circle" }
+}
